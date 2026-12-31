@@ -45,6 +45,7 @@ const TAVOLOZZA = [
   '#1a1d30', '#282b42', '#3b3b53', '#574f63',                                                       // legno
   '#6d5558', '#7a4a3c', '#8f6752', '#b8794a', '#cda676', '#f2b76a', '#ffe7b0',                                                       // lanterne
   '#fff6dc', '#ff9a76', '#c25a5e', '#f59ec0', '#9a4f7e', '#a6ecd0', '#4ea596', '#b4a2f0', '#6a5aa8', // fuochi
+  '#ffd27a', '#e8952e', '#a8561f', '#ff5e52', '#a8323c', '#ff78ac', '#7fb0ff', '#3f69c4', '#8a6cf0', '#63e0ac',
   '#2b1f45', '#4b2c5a', '#143a4a', '#43303c',                                                       // aloni dei fuochi
 ].map(rgb);
 
@@ -235,7 +236,7 @@ function lanterne() {
     else if (e > 0) { // a mezzanotte partono una dopo l'altra, dalla più vicina, e diventano i primi fuochi
       const x = cx + X * s, y = hor + (h - Y) * s, xf = lim(cx + (x - cx) * 1.5, W * .1, W * .9), yf = hor * lerp(.14, .5, caso(n + 5));
       const dove = q => [lerp(x, xf, q), lerp(y, yf, liscio(q))];
-      if (e === 1) { partite.add(turno); lancia(0, xf, yf); return; }
+      if (e === 1) { partite.add(turno); scoppiaLanterna(turno, xf, yf); return; }
       for (let i = 1; i < 14; i++) mescola(...dove(Math.max(0, e - i * .018)).map(Math.round), CALDO, .8 * (1 - i / 14));
       const [nx, ny] = dove(e);
       X = (nx - cx) / s; Y = h - (ny - hor) / s; k *= 1 - .4 * e;
@@ -245,6 +246,11 @@ function lanterne() {
   for (let i = 7; i >= 0; i--) metti(i + 40, ultima - prima + 1 + i, zp + 3 + i * 4, lim(1.2 - i * .1), 1 + i * .12); // oltre la panchina, ferme
   for (let n = ultima; n * 2.5 - strada > 2.5; n--) // in mezzo, scorrono
     metti(n % 997 + 100, n - prima, n * 2.5 - strada, lim((zp - n * 2.5 + strada) / 2.5));
+}
+
+function scoppiaLanterna(turno, x, y) {
+  const campo = Math.min(W * .42, H * .62);
+  spara({ tipo: ['peonia', 'brillante', 'crisantemo'][turno % 3], x: (x - cx) / campo, y: y / hor, r: lerp(.24, .36, caso(turno)), c: 'oro', c2: ['rosa', 'bianco', 'rame'][turno % 3], eta: 0 });
 }
 
 function ombra(X, z, larga) {
@@ -266,50 +272,130 @@ function stampa() {
 
 /* ───────── fuochi ───────── */
 
-const SCINTILLE = ['#ffcf7a', '#ff9a76', '#f59ec0', '#a6ecd0', '#b4a2f0'].map(rgb).map(c => c.map(n => n * n / 255)); // più sature: sul blu sbiadiscono
-let fuochi = [], prossimo = 0, conta = 0;
+const TINTE = {
+  oro: [255, 170, 58], rame: [255, 112, 48], rosso: [255, 70, 62], rosa: [255, 92, 156],
+  viola: [150, 110, 255], blu: [84, 152, 255], menta: [84, 236, 172], bianco: [255, 236, 200],
+};
+// n scintille, vita in secondi, scia in secondi, quanto frena, quanto cade (pixel al secondo su 270 di altezza)
+const TIPI = {
+  peonia:     { n: 84, dura: 3.1, scia: .2, freno: 2.1, cade: 9 },
+  crisantemo: { n: 84, dura: 3.9, scia: .62, freno: 1.7, cade: 10 },
+  salice:     { n: 62, dura: 6.4, scia: 1.25, freno: 1.35, cade: 19 },
+  cascata:    { n: 130, dura: 8, scia: 1.5, freno: 1.25, cade: 18 }, // solo per "ti amo"
+  palma:      { n: 15, dura: 3.8, scia: .85, freno: 1.6, cade: 16, piatto: true },
+  anello:     { n: 44, dura: 2.9, scia: .14, freno: 2.2, cade: 7, piatto: true },
+  brillante:  { n: 66, dura: 3.6, scia: .1, freno: 2.4, cade: 7, crepita: true },
+};
+const SALITA = 1.3; // secondi dal mare allo scoppio
+let fuochi = [], prossimo = 0, numero = 0;
 
-function lancia(eta = -1.1, x = cx + Math.min(W * .36, H * .65) * lerp(-1, 1, Math.random()), y = hor * lerp(.16, .56, Math.random())) {
-  const n = ++conta, raggio = Math.min(W, hor) * lerp(.26, .46, Math.random()), salice = n % 4 === 0;
-  fuochi.push({
-    eta, raggio, salice, dura: salice ? 4.2 : 3.2,
-    x, y,
-    c: salice ? SCINTILLE[0] : SCINTILLE[Math.floor(Math.random() * 5)],
-    raggi: Array.from({ length: Math.round(raggio * 1.1) + 14 }, () => [Math.random() * 6.283, Math.sqrt(lerp(.12, 1, Math.random())), Math.random()]),
+// x da -1 a 1, y da 0 (alto) a 1 (orizzonte), r rispetto al cielo; ritardo in secondi
+function spara({ tipo, x, y, r, c, c2 = c, ritardo = 0, da = x * .8, eta = -SALITA - ritardo }) {
+  const campo = Math.min(W * .42, H * .62), T = TIPI[tipo], giro = Math.random() * 6.283, piega = lerp(.3, .75, Math.random());
+  const semi = Array.from({ length: T.n }, (_, i) => {
+    const s = Math.random(), forte = lerp(.93, 1.04, Math.random()), a = giro + i * 6.283 / T.n;
+    if (tipo === 'anello') { // cerchio visto di sbieco
+      const u = Math.cos(a), w = Math.sin(a) * piega;
+      return [u * Math.cos(giro) - w * Math.sin(giro), u * Math.sin(giro) + w * Math.cos(giro), 1, s];
+    }
+    if (T.piatto) return [Math.cos(a) * forte, Math.sin(a) * forte - .15, 1, s];
+    const z = 1 - 2 * (i + .5) / T.n, q = Math.sqrt(1 - z * z), b = giro + i * 2.39996; // punti sparsi su una sfera
+    return [q * Math.cos(b) * forte, q * Math.sin(b) * forte, .66 + .34 * z, s];
   });
+  fuochi.push({ tipo, semi, eta, c: TINTE[c], c2: TINTE[c2], x: cx + x * campo, da: cx + da * campo, y: hor * y, raggio: r * Math.min(W, hor) });
+}
+
+const aCaso = lista => lista[Math.floor(Math.random() * lista.length)];
+const COPPIE = [['rosa', 'viola'], ['menta', 'blu'], ['oro', 'rosso'], ['viola', 'menta'], ['blu', 'rosa']];
+
+// I numeri dello spettacolo: ognuno restituisce i colpi e quanto aspettare prima del prossimo
+const NUMERI = [
+  () => { // uno solo, enorme
+    const [c, c2] = aCaso(COPPIE);
+    return [[{ tipo: 'crisantemo', x: lerp(-.25, .25, Math.random()), y: .36, r: .6, c, c2 }], 3];
+  },
+  () => { // due gemelli e un anello in mezzo
+    const [c, c2] = aCaso(COPPIE);
+    return [[...[-.62, .62].map(x => ({ tipo: 'peonia', x, y: .3, r: .34, c, c2 })),
+      { tipo: 'anello', x: 0, y: .42, r: .34, c: 'bianco', c2: 'oro', ritardo: .7 },
+      { tipo: 'brillante', x: 0, y: .42, r: .16, c: c2, ritardo: .7 }], 3.6];
+  },
+  () => [ // ventaglio di comete dal mare
+    [-3, -2, -1, 0, 1, 2, 3].map(i => ({ tipo: 'brillante', x: i * .29, da: 0, y: .2 + .035 * i * i, r: .17, c: i % 2 ? 'oro' : 'bianco', ritardo: Math.abs(i) * .13 })), 3.4],
+  () => [ // tre palme
+    [[-.5, .34, 0], [.5, .3, .4], [0, .2, .8]].map(([x, y, ritardo]) => ({ tipo: 'palma', x, y, r: .42, c: 'rame', c2: 'oro', ritardo })), 3.8],
+  () => { // corsa bassa lungo l'orizzonte, poi uno in alto
+    const verso = Math.random() < .5 ? -1 : 1, [c, c2] = aCaso(COPPIE);
+    return [[...Array.from({ length: 8 }, (_, i) => ({ tipo: 'peonia', x: verso * (i / 3.5 - 1), y: .47 + .05 * (i % 2), r: .13, c: i % 2 ? c : c2, ritardo: i * .17 })),
+      { tipo: 'crisantemo', x: 0, y: .28, r: .5, c: 'oro', c2: c, ritardo: 1.7 }], 5];
+  },
+  () => [ // salici d'oro
+    [[-.5, .2, 0], [.5, .24, .55], [0, .14, 1.1]].map(([x, y, ritardo]) => ({ tipo: 'salice', x, y, r: .44, c: 'oro', ritardo })), 6.2],
+  () => [ // crescendo, poi il cielo resta vuoto un momento
+    [...Array.from({ length: 9 }, (_, i) => ({ tipo: aCaso(['peonia', 'brillante', 'anello']), x: lerp(-.85, .85, caso(numero * 9 + i)), y: lerp(.14, .5, caso(numero * 9 + i + 50)), r: .24 + .012 * i, c: aCaso(Object.keys(TINTE)), c2: 'oro', ritardo: 2.6 * Math.sqrt(i / 9) })),
+      { tipo: 'crisantemo', x: 0, y: .34, r: .72, c: 'bianco', c2: 'oro', ritardo: 3.1 }], 8.2],
+];
+const NUMERI_QUIETI = [NUMERI[0], NUMERI[5]]; // per chi ha chiesto meno movimento
+
+function scintilla(x, y, r, g, b, k) {
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= W || y >= hor) return;
+  const j = (y * W + x) * 3;
+  luce[j] += r * k; luce[j + 1] += g * k; luce[j + 2] += b * k;
+}
+
+function sale(f) { // la cometa che sale dal mare
+  for (let i = 0; i < 26; i++) {
+    const k = 1 + (f.eta - i * .02) / SALITA;
+    if (k < 0) break;
+    const su = 1 - (1 - k) ** 2, trema = i * .06 * Math.sin(i * 7 + f.eta * 40);
+    scintilla(lerp(f.da, f.x, su) + trema, lerp(hor, f.y, su), 255, 205 - i * 4, 130 - i * 4, (1 - i / 26) ** 1.4 * .95);
+  }
+}
+
+function scoppia(f, folla) {
+  const T = TIPI[f.tipo], e = f.eta, alto = T.cade * H / 270, vita = lim(1 - e / T.dura), forza = liscio(e / .3) * vita;
+  alone(f.x, f.y, f.raggio * 1.55, f.raggio * 1.55, f.c, .3 * forza * folla, 0, hor);
+  alone(f.x, f.y, f.raggio * .4, f.raggio * .4, TINTE.bianco, .6 * liscio(e / .1) * lim(1 - e / .7) * folla, 0, hor);
+
+  // tutte le scintille frenano allo stesso modo: la scia si calcola una volta sola
+  const passo = Math.min(.045, 1.1 / (f.raggio * T.freno * Math.exp(-T.freno * e) + alto)), n = Math.min(44, Math.ceil(T.scia / passo));
+  const apre = [], cade = [], lume = [];
+  for (let i = 0; i < n && e - i * passo > 0; i++) {
+    const q = e - i * passo, a = 1 - Math.exp(-T.freno * q);
+    apre.push(a * f.raggio); cade.push(alto * (q - a / T.freno)); lume.push((1 - i / n) ** 1.6);
+  }
+  const m = liscio((e - .7) / .9), caldo = lim(1 - e * 1.5) * 130;
+  const [r, g, b] = f.c.map((v, i) => lerp(v, f.c2[i], m) + caldo), scatto = Math.floor(e * 11);
+  for (const [dx, dy, fronte, s] of f.semi) {
+    let l = lim(vita * 1.9 - s * .55) * fronte;
+    if (T.crepita && e > 1) l *= caso(scatto + s * 991) > .55 ? 1.5 : .12; // brillano una alla volta
+    if (l <= .02) continue;
+    for (let i = apre.length - 1; i >= 0; i--) {
+      const k = l * lume[i], spento = i / n; // la coda della scia si raffredda verso il rosso
+      scintilla(f.x + dx * apre[i], f.y + dy * apre[i] + cade[i], r * k, g * k * (1 - .3 * spento), b * k * (1 - .5 * spento), 1);
+    }
+    const x = f.x + dx * apre[0], y = f.y + dy * apre[0] + cade[0];
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) scintilla(x + ox, y + oy, r, g, b, l * .3);
+  }
+  return forza * lim(f.raggio / (Math.min(W, hor) * .4));
 }
 
 function fuochiArtificiali(dt) {
   const quieto = calmo.matches;
   if ((prossimo -= dt) < 0) {
-    lancia(quieto ? 0 : -1.1);
-    prossimo = quieto ? lerp(2.4, 4, Math.random()) : lerp(.45, 1.5, Math.random());
+    const programma = quieto ? NUMERI_QUIETI : NUMERI, [colpi, pausa] = programma[numero++ % programma.length]();
+    colpi.forEach(spara);
+    prossimo = quieto ? pausa * 1.6 : pausa;
   }
-  const somma = [0, 0, 0];
+  const somma = [0, 0, 0], folla = 1 / (1 + .13 * fuochi.length);
   for (const f of fuochi) {
     f.eta += dt * (quieto ? .7 : 1);
-    if (f.eta < 0) { // sale
-      for (let i = 0; i < 7; i++) {
-        const k = 1 - lim(-(f.eta - i * .03) / 1.1), su = 1 - (1 - k) ** 2;
-        punto(f.x + Math.sin(k * 9) * .8, lerp(hor, f.y, su), [255, 220, 160], (1 - i / 7) * .8);
-      }
-      continue;
-    }
-    const vita = lim(1 - f.eta / f.dura), forza = lim(f.eta / .25) * vita;
-    alone(f.x, f.y, f.raggio * 1.5, f.raggio * 1.5, f.c, .24 * forza, 0, hor);
+    if (f.eta < 0) { if (!quieto && f.eta > -SALITA) sale(f); continue; }
+    const forza = scoppia(f, folla);
     for (let i = 0; i < 3; i++) somma[i] += f.c[i] * forza * .6;
-    const code = f.salice ? 9 : 5;
-    for (const [a, r, s] of f.raggi) for (let i = 0; i < code; i++) { // posizione calcolata, la scia è il passato
-      const e = f.eta - i * .055;
-      if (e < 0) break;
-      const apre = f.raggio * r * (1 - Math.exp(-e * (quieto ? 1.1 : 1.9)));
-      const l = lim(vita * 1.7 - s * .5) * (1 - i / code) * (f.eta > 1.6 ? .7 + .3 * Math.sin(f.eta * 9 + s * 40) : 1);
-      const bianco = lim(1 - f.eta * 1.6) * 120;
-      punto(f.x + Math.cos(a) * apre, f.y + Math.sin(a) * apre + (f.salice ? 5 : 2.6) * e * e * H / 270,
-        [f.c[0] + bianco, f.c[1] + bianco, f.c[2] + bianco], l * 1.25);
-    }
   }
-  fuochi = fuochi.filter(f => f.eta < f.dura);
+  fuochi = fuochi.filter(f => f.eta < TIPI[f.tipo].dura);
   const k = 1 - Math.exp(-dt * 4);
   bagliore = bagliore.map((b, i) => lerp(b, Math.min(255, somma[i]), k));
 }
@@ -453,10 +539,11 @@ const capodanno = {
   ],
 
   entra() {
-    if (t < 1) { d = 15; for (const eta of [1.4, .5, -.4]) lancia(eta); }
+    if (t < 1) d = 15;
     festa = 0;
     prima = Math.floor(strada / 2.5 + 1) + 1;
-    prossimo = calmo.matches ? 0 : 5; // intanto ci pensano le lanterne
+    prossimo = calmo.matches ? 0 : 4.6; // intanto ci pensano le lanterne
+    numero = 0;
   },
 
   passo(dt) {
@@ -479,6 +566,9 @@ const capodanno = {
     lei.muove = 1 - tra(2.7, 3.1);
     fase += dt * 7 * lei.muove;
     for (const [quando, testo, dura] of this.parole) if (prima < quando && arrivo >= quando) dice(testo, dura);
+    // prima di "ti amo" il cielo si svuota, poi si apre un solo salice enorme
+    if (prima < 20.5 && arrivo >= 20.5) prossimo = 14;
+    if (prima < 25.9 && arrivo >= 25.9) spara({ tipo: 'cascata', x: 0, y: .3, r: .56, c: 'oro' });
   },
 };
 
