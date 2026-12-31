@@ -66,7 +66,8 @@ const voce = document.getElementById('voce');
 let W, H, foto, schermo, luce; // luce: rgb in virgola mobile, poi retinato su schermo
 
 function misura() {
-  const lato = Math.max(2, Math.round(innerHeight / 260));
+  // almeno 116 pixel di larghezza: la frase più lunga ne occupa 106 più i margini
+  const lato = Math.max(2, Math.min(Math.round(innerHeight / 260), Math.floor(innerWidth / 116)));
   W = tela.width = Math.ceil(innerWidth / lato);
   H = tela.height = Math.ceil(innerHeight / lato);
   tela.style.width = W * lato + 'px';
@@ -532,8 +533,8 @@ const attesa = {
 const capodanno = {
   parole: [ // secondi da quando arriva alla panchina, testo, quanto resta
     [7.5, 'buon anno', 3.6],
-    [12, 'sei la cosa più bella', 4.2],
-    [16.7, "che mi è capitata\nl'anno scorso", 4.6],
+    [12, 'sei la sorpresa più bella', 4.2],
+    [16.7, "dell'anno scorso", 4.6],
     [23, 'ti amo', 6],
   ],
 
