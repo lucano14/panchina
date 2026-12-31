@@ -85,6 +85,7 @@ let v = 0, fase = 0;       // velocità e ciclo del passo
 let strada = 0;            // metri fatti
 let d = 6.5;                // metri fra lei e la panchina
 let arrivo = -1;           // secondi da quando è arrivata, -1 se è ancora per strada
+let festa = -1;            // secondi da quando è scattata la mezzanotte, -1 se non è ancora ora
 let vicino = 0;            // inquadratura: 0 in cammino, 1 sulla panchina
 let S, h, hor, cx;         // pixel per metro alla distanza di lei, altezza camera, orizzonte, centro
 
@@ -211,23 +212,39 @@ function pontile() {
 }
 
 const CALDO = [255, 176, 92];
-function lanterna(X, Y, z, k, riflesso = true) { // luce sospesa; restituisce il nucleo da disegnare dopo
-  const s = scala(z), r = Math.min(s, H * .1), x = cx + X * s, y = hor + (h - Y) * s;
+function lanterna(X, Y, z, k, riflesso = true, grande = 1) { // luce sospesa; restituisce il nucleo da disegnare dopo
+  const s = scala(z), r = Math.min(s, H * .1) * grande, x = cx + X * s, y = hor + (h - Y) * s;
   alone(x, y, r, r, CALDO, .5 * k, 0, H, true);
   alone(x, y, r * .38, r * .38, [255, 226, 168], .9 * k, 0, H, true);
   if (riflesso) alone(x + Math.sin(t * 1.4 + z), hor + (h + Y) * s, s * .3, s * .95, CALDO, .5 * k, hor, H, true);
   return [x, y, k > .3 ? Math.max(.9, s * .085) * lim(k * 1.5) : 0];
 }
 
-let nuclei = [];
+let nuclei = [], prima = 0; // prima: la lanterna più vicina a lei quando scatta la mezzanotte
+const partite = new Set();
+
 function lanterne() {
   nuclei = [];
-  const zp = ZA + d, via = Math.max(0, arrivo - 1) * .35; // quando lei arriva salgono in cielo
-  const metti = (n, z, k, apre = 1) => nuclei.push(lanterna((n % 2 ? 1 : -1) * (2.1 + caso(n) * 1.7) * apre,
-    1.2 + caso(n + 9) * 1.6 + via + (calmo.matches ? 0 : .09 * Math.sin(t * .7 + n * 2)), z, k));
-  for (let i = 7; i >= 0; i--) metti(i + 40, zp + 3 + i * 4, lim(1.2 - i * .1), 1 + i * .12); // oltre la panchina, ferme
-  for (let n = Math.floor((strada + zp) / 2.5); n * 2.5 - strada > 2.5; n--)                  // in mezzo, scorrono
-    metti(n % 997 + 100, n * 2.5 - strada, lim((zp - n * 2.5 + strada) / 2.5));
+  const zp = ZA + d, ultima = Math.floor((strada + zp) / 2.5);
+  const metti = (n, turno, z, k, apre = 1) => {
+    if (partite.has(turno)) return;
+    const s = scala(z), e = festa < 0 ? 0 : lim((festa + .3 - turno * .5) / 1.1);
+    let X = (n % 2 ? 1 : -1) * (2.1 + caso(n) * 1.7) * apre;
+    let Y = 1.2 + caso(n + 9) * 1.6 + (calmo.matches ? 0 : .09 * Math.sin(t * .7 + n * 2));
+    if (calmo.matches) k *= 1 - e;
+    else if (e > 0) { // a mezzanotte partono una dopo l'altra, dalla più vicina, e diventano i primi fuochi
+      const x = cx + X * s, y = hor + (h - Y) * s, xf = lim(cx + (x - cx) * 1.5, W * .1, W * .9), yf = hor * lerp(.14, .5, caso(n + 5));
+      const dove = q => [lerp(x, xf, q), lerp(y, yf, liscio(q))];
+      if (e === 1) { partite.add(turno); lancia(0, xf, yf); return; }
+      for (let i = 1; i < 14; i++) mescola(...dove(Math.max(0, e - i * .018)).map(Math.round), CALDO, .8 * (1 - i / 14));
+      const [nx, ny] = dove(e);
+      X = (nx - cx) / s; Y = h - (ny - hor) / s; k *= 1 - .4 * e;
+    }
+    nuclei.push(lanterna(X, Y, z, k, true, 1 - .65 * e));
+  };
+  for (let i = 7; i >= 0; i--) metti(i + 40, ultima - prima + 1 + i, zp + 3 + i * 4, lim(1.2 - i * .1), 1 + i * .12); // oltre la panchina, ferme
+  for (let n = ultima; n * 2.5 - strada > 2.5; n--) // in mezzo, scorrono
+    metti(n % 997 + 100, n - prima, n * 2.5 - strada, lim((zp - n * 2.5 + strada) / 2.5));
 }
 
 function ombra(X, z, larga) {
@@ -252,11 +269,11 @@ function stampa() {
 const SCINTILLE = ['#ffcf7a', '#ff9a76', '#f59ec0', '#a6ecd0', '#b4a2f0'].map(rgb).map(c => c.map(n => n * n / 255)); // più sature: sul blu sbiadiscono
 let fuochi = [], prossimo = 0, conta = 0;
 
-function lancia(eta = -1.1) {
+function lancia(eta = -1.1, x = cx + Math.min(W * .36, H * .65) * lerp(-1, 1, Math.random()), y = hor * lerp(.16, .56, Math.random())) {
   const n = ++conta, raggio = Math.min(W, hor) * lerp(.26, .46, Math.random()), salice = n % 4 === 0;
   fuochi.push({
     eta, raggio, salice, dura: salice ? 4.2 : 3.2,
-    x: cx + Math.min(W * .36, H * .65) * lerp(-1, 1, Math.random()), y: hor * lerp(.16, .56, Math.random()),
+    x, y,
     c: salice ? SCINTILLE[0] : SCINTILLE[Math.floor(Math.random() * 5)],
     raggi: Array.from({ length: Math.round(raggio * 1.1) + 14 }, () => [Math.random() * 6.283, Math.sqrt(lerp(.12, 1, Math.random())), Math.random()]),
   });
@@ -415,7 +432,7 @@ function dice(testo) { frase = { testo, nata: t }; voce.textContent = testo; }
 /* ───────── scena: attesa ───────── */
 
 const attesa = {
-  entra() { d = 6.5; arrivo = -1; fuochi = []; Object.assign(lei, { x: 0, z: 0, siede: 0, testa: 0 }); },
+  entra() { d = 6.5; arrivo = festa = -1; fuochi = []; partite.clear(); Object.assign(lei, { x: 0, z: 0, siede: 0, testa: 0 }); },
 
   passo(dt) {
     // d non cambia mai: è il pontile che si allunga fra lei e la panchina
@@ -429,10 +446,13 @@ const attesa = {
 const capodanno = {
   entra() {
     if (t < 1) { d = 15; for (const eta of [1.4, .5, -.4]) lancia(eta); }
-    prossimo = 0;
+    festa = 0;
+    prima = Math.floor(strada / 2.5 + 1) + 1;
+    prossimo = calmo.matches ? 0 : 5; // intanto ci pensano le lanterne
   },
 
   passo(dt) {
+    festa += dt;
     if (arrivo < 0) {
       d -= v * dt;
       lei.muove = lim(v / 1.2);
@@ -517,6 +537,7 @@ function disegna(dt) {
   ctx.putImageData(foto, 0, 0);
 }
 
+inquadra();
 let ultimo = 0;
 function giro(ms) {
   requestAnimationFrame(giro);
