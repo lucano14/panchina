@@ -101,7 +101,6 @@ const scala = z => S * ZA / z;
 const CIELO = [[0, '#060a18'], [.4, '#0a1530'], [.66, '#12294a'], [.84, '#1f4866'], [.94, '#3f7480'], [1, '#a3b49a']]
   .map(([k, c]) => [k, rgb(c)]);
 const STELLE = Array.from({ length: 260 }, (_, i) => ({ a: caso(i) * 6.283, r: Math.sqrt(caso(i + 500)), l: caso(i + 900) }));
-let luna = 1;
 let bagliore = [0, 0, 0];  // luce dei fuochi sulle cose, sempre smorzata
 
 function punto(x, y, c, k) {
@@ -144,11 +143,11 @@ function cielo() {
     punto(cx + Math.cos(a) * s.r * raggio, hor + Math.sin(a) * s.r * raggio, [200, 215, 220],
       (.25 + .75 * s.l) * (.7 + .3 * Math.sin(lento * (.5 + s.l) + s.a * 9)));
   }
-  // luna troppo grande, si spegne quando partono i fuochi
-  const lx = W * .5 + Math.min(W * .22, H * .25), ly = hor - H * .2, lr = H * .055;
-  alone(lx, ly, lr * 4, lr * 4, [70, 95, 95], .5 * luna, 0, hor);
+  // luna troppo grande, scende verso l'acqua mentre lei si avvicina alla panchina
+  const lx = W * .5 + Math.min(W * .22, H * .25), ly = hor - H * lerp(.2, .1, vicino), lr = H * .055;
+  alone(lx, ly, lr * 4, lr * 4, [70, 95, 95], .5, 0, hor);
   for (let y = Math.ceil(ly - lr); y <= ly + lr; y++) for (let x = Math.ceil(lx - lr); x <= lx + lr; x++)
-    if ((x - lx) ** 2 + (y - ly) ** 2 < lr * lr) mescola(x, y, y < ly + lr * .3 ? [244, 236, 210] : [222, 214, 178], luna);
+    if ((x - lx) ** 2 + (y - ly) ** 2 < lr * lr) mescola(x, y, y < ly + lr * .3 ? [244, 236, 210] : [222, 214, 178], 1);
 }
 
 let cadente = { nata: 10, x: .25, y: .15 }; // la prima dopo 10 secondi, poi ogni tanto
@@ -422,7 +421,6 @@ const attesa = {
     // d non cambia mai: è il pontile che si allunga fra lei e la panchina
     if (v > 1.8 && t - frase.nata > 14) dice('piano che scivoli');
     lei.muove = lim(v / 1.2);
-    luna = Math.min(1, luna + dt * .3);
   },
 };
 
@@ -430,12 +428,11 @@ const attesa = {
 
 const capodanno = {
   entra() {
-    if (t < 1) { d = 15; luna = 0; for (const eta of [1.4, .5, -.4]) lancia(eta); }
+    if (t < 1) { d = 15; for (const eta of [1.4, .5, -.4]) lancia(eta); }
     prossimo = 0;
   },
 
   passo(dt) {
-    luna = Math.max(0, luna - dt * .25);
     if (arrivo < 0) {
       d -= v * dt;
       lei.muove = lim(v / 1.2);
