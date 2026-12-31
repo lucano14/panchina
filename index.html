@@ -534,8 +534,7 @@ const capodanno = {
     [7.5, 'buon anno', 3.6],
     [12, 'sei la cosa più bella', 4.2],
     [16.7, "che mi è capitata\nl'anno scorso", 4.6],
-    [21.8, "e non me l'aspettavo", 4.2],
-    [27, 'ti amo', 6],
+    [23, 'ti amo', 6],
   ],
 
   entra() {
@@ -567,8 +566,8 @@ const capodanno = {
     fase += dt * 7 * lei.muove;
     for (const [quando, testo, dura] of this.parole) if (prima < quando && arrivo >= quando) dice(testo, dura);
     // prima di "ti amo" il cielo si svuota, poi si apre un solo salice enorme
-    if (prima < 20.5 && arrivo >= 20.5) prossimo = 14;
-    if (prima < 25.9 && arrivo >= 25.9) spara({ tipo: 'cascata', x: 0, y: .3, r: .56, c: 'oro' });
+    if (prima < 16.5 && arrivo >= 16.5) prossimo = 14;
+    if (prima < 21.9 && arrivo >= 21.9) spara({ tipo: 'cascata', x: 0, y: .3, r: .56, c: 'oro' });
   },
 };
 
