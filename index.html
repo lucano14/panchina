@@ -426,8 +426,8 @@ function scrivi(testo, x, y, quante = 99) {
   });
 }
 
-let frase = { testo: '', nata: -99 };
-function dice(testo) { frase = { testo, nata: t }; voce.textContent = testo; }
+let frase = { testo: '', nata: -99, dura: 0 };
+function dice(testo, dura = 3.6) { frase = { testo, nata: t, dura }; voce.textContent = testo; }
 
 /* ───────── scena: attesa ───────── */
 
@@ -444,6 +444,14 @@ const attesa = {
 /* ───────── scena: capodanno ───────── */
 
 const capodanno = {
+  parole: [ // secondi da quando arriva alla panchina, testo, quanto resta
+    [7.5, 'buon anno', 3.6],
+    [12, 'sei la cosa più bella', 4.2],
+    [16.7, "che mi è capitata\nl'anno scorso", 4.6],
+    [21.8, "e non me l'aspettavo", 4.2],
+    [27, 'ti amo', 6],
+  ],
+
   entra() {
     if (t < 1) { d = 15; for (const eta of [1.4, .5, -.4]) lancia(eta); }
     festa = 0;
@@ -470,8 +478,7 @@ const capodanno = {
     lei.testa = tra(4.6, 6.4);
     lei.muove = 1 - tra(2.7, 3.1);
     fase += dt * 7 * lei.muove;
-    if (prima < 7.5 && arrivo >= 7.5) dice('buon anno');
-    if (prima < 12 && arrivo >= 12) dice('ti amo');
+    for (const [quando, testo, dura] of this.parole) if (prima < quando && arrivo >= quando) dice(testo, dura);
   },
 };
 
@@ -532,7 +539,8 @@ function disegna(dt) {
   figure();
 
   const s = scala(ZA + d);
-  if (t - frase.nata < 3.6) scrivi(frase.testo, cx + LUI * s, hor + (h - 1.5) * s - 12, (t - frase.nata) * 24);
+  if (t - frase.nata < frase.dura) scrivi(frase.testo, cx + LUI * s, hor + (h - 1.5) * s - 12 - H * .08 * vicino, // sulla panchina sta sopra la luna
+    (t - frase.nata) * 24);
   if (arrivo < 0 && (mosso ? fermo > 9 : t > 1)) scrivi('tieni premuto', cx, H * .93);
   ctx.putImageData(foto, 0, 0);
 }
