@@ -184,7 +184,8 @@ function pontile() {
     const z = S * ZA * h / i;
     if (z > zp + 1.7) continue;
     const m = h / i, u = (z + strada) / ASSE, n = Math.floor(u), alta = ASSE * i / z;
-    const fessura = alta > 2.2 && u - n < 1 / alta, tono = fessura ? .45 : .88 + .26 * caso(n % 997);
+    const segno = u - n < 1 / alta ? -.55 * lim((alta - 2) / 1.2) : .26 * caso(n % 997) - .12;
+    const tono = 1 + segno * lim((zp - 1 - z) / 2.5 + vicino * 6); // sotto la panchina le assi non scorrono
     const nebbia = lim((z - ZA) / 22);
     const x0 = Math.max(0, Math.ceil(cx - LARGO / m)), x1 = Math.min(W - 1, Math.floor(cx + LARGO / m));
     let j = ((hor + i) * W + x0) * 3;
@@ -205,18 +206,18 @@ function lanterna(X, Y, z, k, riflesso = true) { // luce sospesa; restituisce il
   alone(x, y, r, r, CALDO, .5 * k, 0, H, true);
   alone(x, y, r * .38, r * .38, [255, 226, 168], .9 * k, 0, H, true);
   if (riflesso) alone(x + Math.sin(t * 1.4 + z), hor + (h + Y) * s, s * .3, s * .95, CALDO, .5 * k, hor, H, true);
-  return [x, y, Math.max(.9, s * .085)];
+  return [x, y, k > .3 ? Math.max(.9, s * .085) * lim(k * 1.5) : 0];
 }
 
 let nuclei = [];
 function lanterne() {
   nuclei = [];
-  const primo = Math.ceil((strada + 2.5) / 5), via = Math.max(0, arrivo - 1) * .35; // quando lei arriva salgono in cielo
-  for (let n = primo + 9; n >= primo; n--) {
-    const z = n * 5 - strada, lato = n % 2 ? 1 : -1;
-    const su = calmo.matches ? 0 : .09 * Math.sin(t * .7 + n * 2);
-    nuclei.push(lanterna(lato * (2.1 + caso(n % 997) * 1.7), 1.2 + caso(n % 997 + 9) * 1.6 + su + via, z, lim(1.2 - z / 45)));
-  }
+  const zp = ZA + d, via = Math.max(0, arrivo - 1) * .35; // quando lei arriva salgono in cielo
+  const metti = (n, z, k, apre = 1) => nuclei.push(lanterna((n % 2 ? 1 : -1) * (2.1 + caso(n) * 1.7) * apre,
+    1.2 + caso(n + 9) * 1.6 + via + (calmo.matches ? 0 : .09 * Math.sin(t * .7 + n * 2)), z, k));
+  for (let i = 7; i >= 0; i--) metti(i + 40, zp + 3 + i * 4, lim(1.2 - i * .1), 1 + i * .12); // oltre la panchina, ferme
+  for (let n = Math.floor((strada + zp) / 2.5); n * 2.5 - strada > 2.5; n--)                  // in mezzo, scorrono
+    metti(n % 997 + 100, n * 2.5 - strada, lim((zp - n * 2.5 + strada) / 2.5));
 }
 
 function ombra(X, z, larga) {
@@ -330,7 +331,7 @@ function disegnaLei() {
   const bob = calmo.matches ? 0 : (.02 + .035 * corsa) * muove * Math.abs(Math.sin(fase));
   const anca = lerp(.82, .5, siede) + bob, spalla = anca + .5, dx = -.07 * testa;
   for (const lato of [-1, 1]) {
-    const f = fase + (lato > 0 ? Math.PI : 0), su = Math.max(0, -Math.sin(f)) * lerp(.1, .3, corsa) + Math.cos(f) * .07;
+    const f = fase + (lato > 0 ? Math.PI : 0), su = Math.max(0, -Math.sin(f)) * lerp(.15, .4, corsa) + Math.cos(f) * .09;
     forma(lato * .075, anca, .075, lato * .085, .05 + su * muove, .055, COL.gambe);
   }
   for (const lato of [-1, 1]) {
@@ -404,23 +405,11 @@ function dice(testo) { frase = { testo, nata: t }; voce.textContent = testo; }
 /* ───────── scena: attesa ───────── */
 
 const attesa = {
-  scivola: 0,
-  avvisa() { if (t - frase.nata > 14) dice('piano che scivoli'); },
-
   entra() { d = 6.5; arrivo = -1; fuochi = []; Object.assign(lei, { x: 0, z: 0, siede: 0, testa: 0 }); },
 
   passo(dt) {
-    if (v > 2.2) { // corre: la panchina se ne va un po' più in là e ci resta
-      this.scivola = 0;
-      d += (9.5 + .3 * Math.sin(t) - d) * dt * .9;
-      this.avvisa();
-    } else if (this.scivola > 0) {
-      this.scivola -= dt;
-      d += (8 - d) * dt * 2.6;
-    } else if (v > .2) { // cammina: si avvicina davvero, poi gli scappa
-      d = Math.max(5, d - v * .55 * dt);
-      if (d === 5) { this.scivola = 1.3; this.avvisa(); }
-    } else d += (6.5 - d) * dt * .35;
+    // d non cambia mai: è il pontile che si allunga fra lei e la panchina
+    if (v > 1.8 && t - frase.nata > 14) dice('piano che scivoli');
     lei.muove = lim(v / 1.2);
     luna = Math.min(1, luna + dt * .3);
   },
@@ -437,7 +426,7 @@ const capodanno = {
   passo(dt) {
     luna = Math.max(0, luna - dt * .25);
     if (arrivo < 0) {
-      d -= v * .5 * dt; // metà del passo: se corre non arriva in due secondi
+      d -= v * dt;
       lei.muove = lim(v / 1.2);
       if (d <= 1.1) arrivo = 0;
       return;
@@ -489,7 +478,7 @@ function avanza(dt) {
   tenuto = premuto ? tenuto + dt : 0;
   fermo = premuto ? 0 : fermo + dt;
   mosso ||= premuto;
-  const meta = !premuto ? 0 : tenuto > 3 && !(scena === capodanno && d < 3) ? 3.6 : 1.4; // vicino alla panchina rallenta
+  const meta = !premuto ? 0 : tenuto > 3 && (scena === attesa || d > 6.5) ? 3.6 : scena === attesa ? 1.4 : 1.1; // l'ultimo tratto lo fa camminando
   v += (meta - v) * (1 - Math.exp(-dt * (meta ? 3 : 6)));
   strada += v * dt;
   fase += dt * (v > .1 ? 3 + v * 2.4 : 0);
@@ -511,7 +500,7 @@ function disegna(dt) {
   ombra(0, ZA + d, .8);
   ombra(lei.x, ZA + lei.z, .3);
   stampa();
-  for (const [x, y, r] of nuclei) { penna = { x, y, s: 1 }; forma(0, 0, r, 0, 0, r, COL.nucleo); }
+  for (const [x, y, r] of nuclei) if (r) { penna = { x, y, s: 1 }; forma(0, 0, r, 0, 0, r, COL.nucleo); }
   figure();
 
   const s = scala(ZA + d);
