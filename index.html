@@ -151,6 +151,17 @@ function cielo() {
     if ((x - lx) ** 2 + (y - ly) ** 2 < lr * lr) mescola(x, y, y < ly + lr * .3 ? [244, 236, 210] : [222, 214, 178], luna);
 }
 
+let cadente = { nata: 10, x: .25, y: .15 }; // la prima dopo 10 secondi, poi ogni tanto
+function stellaCadente() {
+  if (calmo.matches) return;
+  const eta = t - cadente.nata, verso = cadente.x < .5 ? 1 : -1;
+  if (eta > 1.3) cadente = { nata: t + lerp(18, 40, Math.random()), x: lerp(.1, .9, Math.random()), y: lerp(.06, .4, Math.random()) };
+  else for (let i = 0; i < 18 && eta - i * .02 > 0; i++) {
+    const k = eta - i * .02;
+    punto(W * cadente.x + verso * k * H * .2, hor * cadente.y + k * H * .08, [255, 250, 225], (1 - i / 18) * Math.sin(Math.PI * eta / 1.3));
+  }
+}
+
 function colline() { // l'orizzonte che respira
   const lento = calmo.matches ? 0 : t;
   for (let x = 0; x < W; x++) {
@@ -491,7 +502,7 @@ function avanza(dt) {
 function disegna(dt) {
   inquadra();
   cielo();
-  if (scena === capodanno) fuochiArtificiali(dt); else bagliore = [0, 0, 0];
+  if (scena === capodanno) fuochiArtificiali(dt); else { bagliore = [0, 0, 0]; stellaCadente(); }
   colline();
   acqua();
   lanterne(); // prima del pontile, che copre i riflessi
