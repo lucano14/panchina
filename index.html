@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>la panchina</title>
+<meta name="claude:search" content="Una passeggiata notturna in pixel art su un pontile, verso una panchina. Si tiene premuto lo schermo per camminare.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#050914">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:#050914}
+body{position:fixed;inset:0;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+canvas{position:absolute;left:0;top:0;display:block;image-rendering:pixelated}
+#voce{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<canvas id="tela" role="img" aria-label="Notte. Una ragazza su un pontile, in fondo una panchina con un ragazzo seduto."></canvas>
+<div id="voce" aria-live="polite"></div>
+<script>
+'use strict';
+
+/* ───────── il momento ───────── */
+
+// Istante assoluto, non l'ora locale del telefono. Gli hash servono solo per provare.
+const calcolaMezzanotte = () => ({
+  '#tappo': Date.now() + 15000,
+  '#brindisi': 0,
+})[location.hash] ?? Date.parse('2027-01-01T00:00:00+01:00');
+let mezzanotte = calcolaMezzanotte();
+addEventListener('hashchange', () => { mezzanotte = calcolaMezzanotte(); });
+
+/* ───────── attrezzi ───────── */
+
+const lerp = (a, b, k) => a + (b - a) * k;
+const lim = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const liscio = x => { x = lim(x); return x * x * (3 - 2 * x); };
+const caso = n => { n = Math.sin(n * 127.1 + 3.7) * 43758.5453; return n - Math.floor(n); };
+const rgb = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
+const tinta = ([r, g, b]) => (255 << 24 | b << 16 | g << 8 | r) >>> 0;
+const calmo = matchMedia('(prefers-reduced-motion: reduce)');
+
+const TAVOLOZZA = [
+  '#050914', '#0a1226', '#101d3a', '#172c4e', '#214264', '#345f78', '#5a878c', '#93ad9c', '#d6cfa4', '#f1ead0', // notte e luna
+  '#1a1d30', '#282b42', '#3b3b53', '#574f63',                                                       // legno
+  '#6d5558', '#7a4a3c', '#8f6752', '#b8794a', '#cda676', '#f2b76a', '#ffe7b0',                                                       // lanterne
+  '#fff6dc', '#ff9a76', '#c25a5e', '#f59ec0', '#9a4f7e', '#a6ecd0', '#4ea596', '#b4a2f0', '#6a5aa8', // fuochi
+  '#2b1f45', '#4b2c5a', '#143a4a', '#43303c',                                                       // aloni dei fuochi
+].map(rgb);
+
+// Colore qualsiasi (5 bit per canale) -> colore più vicino della tavolozza
+const VICINO = new Uint32Array(32768);
+for (let i = 0; i < 32768; i++) {
+  const r = (i >> 10) * 8 + 4, g = (i >> 5 & 31) * 8 + 4, b = (i & 31) * 8 + 4;
+  let meglio = 1e9;
+  for (const c of TAVOLOZZA) {
+    const q = 2 * (r - c[0]) ** 2 + 4 * (g - c[1]) ** 2 + 3 * (b - c[2]) ** 2;
+    if (q < meglio) { meglio = q; VICINO[i] = tinta(c); }
+  }
+}
+const RETINO = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(n => (n / 15 - .5) * 19);
+
+const tela = document.getElementById('tela'), ctx = tela.getContext('2d');
+const voce = document.getElementById('voce');
+let W, H, foto, schermo, luce; // luce: rgb in virgola mobile, poi retinato su schermo
+
+function misura() {
+  const lato = Math.max(2, Math.round(innerHeight / 260));
+  W = tela.width = Math.ceil(innerWidth / lato);
+  H = tela.height = Math.ceil(innerHeight / lato);
+  tela.style.width = W * lato + 'px';
+  tela.style.height = H * lato + 'px';
+  foto = ctx.createImageData(W, H);
+  schermo = new Uint32Array(foto.data.buffer);
+  luce = new Float32Array(W * H * 3);
+}
+addEventListener('resize', misura);
+misura();
+
+/* ───────── stato e camera ───────── */
+
+const ZA = 4;              // metri fra la camera e la ragazza
+let t = 0;                 // secondi da quando la pagina è aperta
+let v = 0, fase = 0;       // velocità e ciclo del passo
+let strada = 0;            // metri fatti
+let d = 6.5;                // metri fra lei e la panchina
+let arrivo = -1;           // secondi da quando è arrivata, -1 se è ancora per strada
+let vicino = 0;            // inquadratura: 0 in cammino, 1 sulla panchina
+let S, h, hor, cx;         // pixel per metro alla distanza di lei, altezza camera, orizzonte, centro
+
+function inquadra() {
+  S = H * .14 * (1 + .22 * vicino);
+  h = lerp(3.05, 1, vicino);
+  hor = Math.round(H * lerp(.42, .64, vicino));
+  cx = W / 2;
+}
+const scala = z => S * ZA / z;
+
+/* ───────── fondale ───────── */
+
+const CIELO = [[0, '#060a18'], [.4, '#0a1530'], [.66, '#12294a'], [.84, '#1f4866'], [.94, '#3f7480'], [1, '#a3b49a']]
+  .map(([k, c]) => [k, rgb(c)]);
+const STELLE = Array.from({ length: 260 }, (_, i) => ({ a: caso(i) * 6.283, r: Math.sqrt(caso(i + 500)), l: caso(i + 900) }));
+let luna = 1;
+let bagliore = [0, 0, 0];  // luce dei fuochi sulle cose, sempre smorzata
+
+function punto(x, y, c, k) {
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= W || y >= hor) return;
+  const j = (y * W + x) * 3;
+  luce[j] += c[0] * k; luce[j + 1] += c[1] * k; luce[j + 2] += c[2] * k;
+}
+
+function mescola(x, y, c, k) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const j = (y * W + x) * 3;
+  for (let i = 0; i < 3; i++) luce[j + i] = lerp(luce[j + i], c[i], k);
+}
+
+function alone(x, y, rx, ry, c, k, y0 = 0, y1 = H, copre = false) {
+  for (let py = Math.max(y0, Math.ceil(y - ry)); py <= Math.min(y1 - 1, y + ry); py++)
+    for (let px = Math.max(0, Math.ceil(x - rx)); px <= Math.min(W - 1, x + rx); px++) {
+      const q = 1 - ((px - x) / rx) ** 2 - ((py - y) / ry) ** 2;
+      if (q <= 0) continue;
+      const j = (py * W + px) * 3, f = q * q * k;
+      if (copre) { mescola(px, py, c, f); continue; }
+      luce[j] += c[0] * f; luce[j + 1] += c[1] * f; luce[j + 2] += c[2] * f;
+    }
+}
+
+function cielo() {
+  const lento = calmo.matches ? 0 : t;
+  for (let y = 0, j = 0; y < hor; y++) {
+    const k = (y + 1) / hor + .008 * Math.sin(lento * .4);
+    let i = 1;
+    while (i < CIELO.length - 1 && CIELO[i][0] < k) i++;
+    const [k0, a] = CIELO[i - 1], [k1, b] = CIELO[i], m = lim((k - k0) / (k1 - k0));
+    const r = lerp(a[0], b[0], m), g = lerp(a[1], b[1], m), bl = lerp(a[2], b[2], m);
+    for (let x = 0; x < W; x++) { luce[j++] = r; luce[j++] = g; luce[j++] = bl; }
+  }
+  const raggio = Math.hypot(W / 2, H * .7);
+  for (const s of STELLE) {
+    const a = s.a + lento * .005;
+    punto(cx + Math.cos(a) * s.r * raggio, hor + Math.sin(a) * s.r * raggio, [200, 215, 220],
+      (.25 + .75 * s.l) * (.7 + .3 * Math.sin(lento * (.5 + s.l) + s.a * 9)));
+  }
+  // luna troppo grande, si spegne quando partono i fuochi
+  const lx = W * .5 + Math.min(W * .22, H * .25), ly = hor - H * .2, lr = H * .055;
+  alone(lx, ly, lr * 4, lr * 4, [70, 95, 95], .5 * luna, 0, hor);
+  for (let y = Math.ceil(ly - lr); y <= ly + lr; y++) for (let x = Math.ceil(lx - lr); x <= lx + lr; x++)
+    if ((x - lx) ** 2 + (y - ly) ** 2 < lr * lr) mescola(x, y, y < ly + lr * .3 ? [244, 236, 210] : [222, 214, 178], luna);
+}
+
+function colline() { // l'orizzonte che respira
+  const lento = calmo.matches ? 0 : t;
+  for (let x = 0; x < W; x++) {
+    const u = x - cx, alta = 2.2 + 2.4 * Math.sin(u * .05 + lento * .24) + 1.6 * Math.sin(u * .021 - lento * .17);
+    for (let y = Math.max(0, Math.round(hor - alta)); y < hor; y++) {
+      const j = (y * W + x) * 3;
+      luce[j] = 16; luce[j + 1] = 40; luce[j + 2] = 64;
+    }
+  }
+}
+
+function acqua() { // il cielo rovesciato, un po' più scuro e mosso
+  const n = H - hor, k = Math.min(1, .96 * hor / n), lento = calmo.matches ? t * .25 : t;
+  for (let i = 0; i < n; i++) {
+    const sy = Math.max(0, hor - 1 - Math.round(i * k));
+    const o = Math.round(Math.sin(i * .6 / (1 + i * .012) - lento * 1.3) * (.4 + i * .03) + Math.sin(i * .21 + lento * .7) * i * .02);
+    const l = (.8 - .3 * i / n) * (.9 + .16 * Math.sin(i * 1.9 - lento * 1.6));
+    let j = (hor + i) * W * 3;
+    for (let x = 0; x < W; x++) {
+      const s = (sy * W + lim(x + o, 0, W - 1)) * 3;
+      luce[j++] = luce[s] * l; luce[j++] = luce[s + 1] * l + 2; luce[j++] = luce[s + 2] * l + 5;
+    }
+  }
+}
+
+const LARGO = 1.35, ASSE = .45, LAMPADA = { x: -1.12, y: 1.75 };
+
+function pontile() {
+  const zp = ZA + d, za = ZA + lei.z;
+  for (let i = 1; hor + i < H; i++) {
+    const z = S * ZA * h / i;
+    if (z > zp + 1.7) continue;
+    const m = h / i, u = (z + strada) / ASSE, n = Math.floor(u), alta = ASSE * i / z;
+    const fessura = alta > 2.2 && u - n < 1 / alta, tono = fessura ? .45 : .88 + .26 * caso(n % 997);
+    const nebbia = lim((z - ZA) / 22);
+    const x0 = Math.max(0, Math.ceil(cx - LARGO / m)), x1 = Math.min(W - 1, Math.floor(cx + LARGO / m));
+    let j = ((hor + i) * W + x0) * 3;
+    for (let x = x0; x <= x1; x++) {
+      const X = (x - cx) * m, f = tono * (Math.abs(X) > LARGO - .07 ? .6 : 1);
+      const caldo = .95 / (1 + .8 * ((X - LAMPADA.x) ** 2 + (z - zp) ** 2));
+      const passi = .3 / (1 + 7 * ((X - lei.x) ** 2 + (z - za) ** 2)); // le assi si accendono appena sotto di lei
+      luce[j++] = f * (lerp(46, 40, nebbia) + 150 * caldo + 60 * passi + bagliore[0] * .13);
+      luce[j++] = f * (lerp(48, 66, nebbia) + 88 * caldo + 95 * passi + bagliore[1] * .13);
+      luce[j++] = f * (lerp(70, 88, nebbia) + 38 * caldo + 95 * passi + bagliore[2] * .13);
+    }
+  }
+}
+
+const CALDO = [255, 176, 92];
+function lanterna(X, Y, z, k, riflesso = true) { // luce sospesa; restituisce il nucleo da disegnare dopo
+  const s = scala(z), r = Math.min(s, H * .1), x = cx + X * s, y = hor + (h - Y) * s;
+  alone(x, y, r, r, CALDO, .5 * k, 0, H, true);
+  alone(x, y, r * .38, r * .38, [255, 226, 168], .9 * k, 0, H, true);
+  if (riflesso) alone(x + Math.sin(t * 1.4 + z), hor + (h + Y) * s, s * .3, s * .95, CALDO, .5 * k, hor, H, true);
+  return [x, y, Math.max(.9, s * .085)];
+}
+
+let nuclei = [];
+function lanterne() {
+  nuclei = [];
+  const primo = Math.ceil((strada + 2.5) / 5), via = Math.max(0, arrivo - 1) * .35; // quando lei arriva salgono in cielo
+  for (let n = primo + 9; n >= primo; n--) {
+    const z = n * 5 - strada, lato = n % 2 ? 1 : -1;
+    const su = calmo.matches ? 0 : .09 * Math.sin(t * .7 + n * 2);
+    nuclei.push(lanterna(lato * (2.1 + caso(n % 997) * 1.7), 1.2 + caso(n % 997 + 9) * 1.6 + su + via, z, lim(1.2 - z / 45)));
+  }
+}
+
+function ombra(X, z, larga) {
+  const s = scala(z), x = cx + X * s, y = hor + h * s, rx = larga * s, ry = Math.max(1, rx * .28 * h / 3 + .5);
+  for (let py = Math.ceil(y - ry); py <= Math.min(H - 1, y + ry); py++)
+    for (let px = Math.max(0, Math.ceil(x - rx)); px <= Math.min(W - 1, x + rx); px++)
+      if (((px - x) / rx) ** 2 + ((py - y) / ry) ** 2 < 1) {
+        const j = (py * W + px) * 3;
+        luce[j] *= .5; luce[j + 1] *= .5; luce[j + 2] *= .55;
+      }
+}
+
+function stampa() {
+  for (let y = 0, i = 0, j = 0; y < H; y++) for (let x = 0; x < W; x++, i++, j += 3) {
+    const o = RETINO[(y & 3) << 2 | x & 3];
+    schermo[i] = VICINO[lim(luce[j] + o, 0, 255) >> 3 << 10 | lim(luce[j + 1] + o, 0, 255) >> 3 << 5 | lim(luce[j + 2] + o, 0, 255) >> 3];
+  }
+}
+
+/* ───────── fuochi ───────── */
+
+const SCINTILLE = ['#ffcf7a', '#ff9a76', '#f59ec0', '#a6ecd0', '#b4a2f0'].map(rgb).map(c => c.map(n => n * n / 255)); // più sature: sul blu sbiadiscono
+let fuochi = [], prossimo = 0, conta = 0;
+
+function lancia(eta = -1.1) {
+  const n = ++conta, raggio = Math.min(W, hor) * lerp(.26, .46, Math.random()), salice = n % 4 === 0;
+  fuochi.push({
+    eta, raggio, salice, dura: salice ? 4.2 : 3.2,
+    x: cx + Math.min(W * .36, H * .65) * lerp(-1, 1, Math.random()), y: hor * lerp(.16, .56, Math.random()),
+    c: salice ? SCINTILLE[0] : SCINTILLE[Math.floor(Math.random() * 5)],
+    raggi: Array.from({ length: Math.round(raggio * 1.1) + 14 }, () => [Math.random() * 6.283, Math.sqrt(lerp(.12, 1, Math.random())), Math.random()]),
+  });
+}
+
+function fuochiArtificiali(dt) {
+  const quieto = calmo.matches;
+  if ((prossimo -= dt) < 0) {
+    lancia(quieto ? 0 : -1.1);
+    prossimo = quieto ? lerp(2.4, 4, Math.random()) : lerp(.45, 1.5, Math.random());
+  }
+  const somma = [0, 0, 0];
+  for (const f of fuochi) {
+    f.eta += dt * (quieto ? .7 : 1);
+    if (f.eta < 0) { // sale
+      for (let i = 0; i < 7; i++) {
+        const k = 1 - lim(-(f.eta - i * .03) / 1.1), su = 1 - (1 - k) ** 2;
+        punto(f.x + Math.sin(k * 9) * .8, lerp(hor, f.y, su), [255, 220, 160], (1 - i / 7) * .8);
+      }
+      continue;
+    }
+    const vita = lim(1 - f.eta / f.dura), forza = lim(f.eta / .25) * vita;
+    alone(f.x, f.y, f.raggio * 1.5, f.raggio * 1.5, f.c, .24 * forza, 0, hor);
+    for (let i = 0; i < 3; i++) somma[i] += f.c[i] * forza * .6;
+    const code = f.salice ? 9 : 5;
+    for (const [a, r, s] of f.raggi) for (let i = 0; i < code; i++) { // posizione calcolata, la scia è il passato
+      const e = f.eta - i * .055;
+      if (e < 0) break;
+      const apre = f.raggio * r * (1 - Math.exp(-e * (quieto ? 1.1 : 1.9)));
+      const l = lim(vita * 1.7 - s * .5) * (1 - i / code) * (f.eta > 1.6 ? .7 + .3 * Math.sin(f.eta * 9 + s * 40) : 1);
+      const bianco = lim(1 - f.eta * 1.6) * 120;
+      punto(f.x + Math.cos(a) * apre, f.y + Math.sin(a) * apre + (f.salice ? 5 : 2.6) * e * e * H / 270,
+        [f.c[0] + bianco, f.c[1] + bianco, f.c[2] + bianco], l * 1.25);
+    }
+  }
+  fuochi = fuochi.filter(f => f.eta < f.dura);
+  const k = 1 - Math.exp(-dt * 4);
+  bagliore = bagliore.map((b, i) => lerp(b, Math.min(255, somma[i]), k));
+}
+
+/* ───────── personaggi ───────── */
+
+const COL = Object.fromEntries(Object.entries({
+  capelliLei: '#2a1c2e', cappotto: '#a8566a', cappottoScuro: '#8a4059', gambe: '#15162a', capelliLui: '#4d3438',
+  maglia: '#d3c3a0', magliaScura: '#a8977f', collo: '#b07f74', legno: '#9a7257', legnoScuro: '#54404a',
+  chiaro: '#fff6dc', buio: '#050914', nucleo: '#ffe7b0',
+}).map(([n, c]) => [n, tinta(rgb(c))]));
+
+let penna = {}; // origine in pixel, pixel per metro, colore forzato per il controluce
+
+function pixel(x, y, c) { if (x >= 0 && y >= 0 && x < W && y < H) schermo[y * W + x] = penna.orlo ?? c; }
+
+// Segmento con spessore che cambia da un capo all'altro. Coordinate in metri, y verso l'alto.
+function forma(x1, y1, r1, x2, y2, r2, c, piatta) {
+  const { s } = penna, X1 = penna.x + x1 * s, Y1 = penna.y - y1 * s, X2 = penna.x + x2 * s, Y2 = penna.y - y2 * s;
+  const R1 = Math.max(.6, r1 * s), R2 = Math.max(.6, r2 * s), R = Math.max(R1, R2);
+  const dx = X2 - X1, dy = Y2 - Y1, L = dx * dx + dy * dy || 1;
+  for (let y = Math.floor(Math.min(Y1, Y2) - R); y <= Math.max(Y1, Y2) + R; y++)
+    for (let x = Math.floor(Math.min(X1, X2) - R); x <= Math.max(X1, X2) + R; x++) {
+      const k0 = ((x - X1) * dx + (y - Y1) * dy) / L, k = lim(k0);
+      if (piatta && k !== k0) continue;
+      if ((x - X1 - k * dx) ** 2 + (y - Y1 - k * dy) ** 2 <= lerp(R1, R2, k) ** 2) pixel(x, y, c);
+    }
+}
+function asse(x0, y0, x1, y1, c) {
+  const { s } = penna, a = Math.round(penna.y - y1 * s), b = Math.max(a + 1, Math.round(penna.y - y0 * s));
+  for (let y = a; y < b; y++) for (let x = Math.round(penna.x + x0 * s); x < Math.round(penna.x + x1 * s); x++) pixel(x, y, c);
+}
+
+// Prima un pixel più in alto col colore della luce, poi la figura: resta un filo di controluce.
+function conLuce(X, z, disegna, orlo = true) {
+  const s = scala(z), x = Math.round(cx + X * s), y = Math.round(hor + h * s);
+  const o = [90, 135, 140].map((b, i) => lim(b + bagliore[i] * .75, 0, 255));
+  if (orlo) { penna = { x, y: y - 1, s, orlo: tinta(o) }; disegna(); }
+  penna = { x, y, s }; disegna();
+}
+
+const lei = { x: 0, z: 0, siede: 0, testa: 0, muove: 0 };
+
+function disegnaLei() {
+  const { siede, testa, muove } = lei, corsa = lim((v - 1.6) / 1.8);
+  const bob = calmo.matches ? 0 : (.02 + .035 * corsa) * muove * Math.abs(Math.sin(fase));
+  const anca = lerp(.82, .5, siede) + bob, spalla = anca + .5, dx = -.07 * testa;
+  for (const lato of [-1, 1]) {
+    const f = fase + (lato > 0 ? Math.PI : 0), su = Math.max(0, -Math.sin(f)) * lerp(.1, .3, corsa) + Math.cos(f) * .07;
+    forma(lato * .075, anca, .075, lato * .085, .05 + su * muove, .055, COL.gambe);
+  }
+  for (const lato of [-1, 1]) {
+    const onda = Math.cos(fase + (lato > 0 ? 0 : Math.PI)) * muove;
+    forma(lato * .17 + dx, spalla - .05, .055, lato * lerp(.25, .19, siede) + dx * .5, anca + .02 + corsa * .16 + onda * lerp(.06, .12, corsa), .045, COL.cappottoScuro);
+  }
+  forma(dx, spalla, .15, 0, anca - lerp(.24, .05, siede), .215, COL.cappotto, true);
+  forma(-.1 + dx, spalla - .03, .075, .1 + dx, spalla - .03, .075, COL.cappotto);
+  const tx = -.155 * testa, ty = spalla + .17 - .035 * testa, vento = Math.sin(fase) * .035 * muove;
+  forma(tx, ty, .125, tx * .55 + vento, ty - .33 + corsa * .05, .115, COL.capelliLei);
+  forma(tx, ty, .128, tx, ty, .128, COL.capelliLei);
+}
+
+const LUI = -.38;
+function disegnaLui() {
+  const respiro = calmo.matches ? 0 : .012 * Math.sin(t * 1.5), sp = 1.03 + respiro, tx = LUI + .035 * lei.testa;
+  for (const lato of [-1, 1]) forma(LUI + lato * .1, .45, .075, LUI + lato * .12, .05, .06, COL.gambe);
+  for (const lato of [-1, 1]) forma(LUI + lato * .21, sp - .07, .06, LUI + lato * .25, .6, .055, COL.magliaScura);
+  forma(LUI, sp, .2, LUI, .45, .18, COL.maglia, true);
+  forma(LUI - .14, sp - .05, .085, LUI + .14, sp - .05, .085, COL.maglia);
+  forma(LUI, sp, .06, tx, sp + .1, .055, COL.collo);
+  forma(tx, sp + .19, .13, tx, sp + .22, .128, COL.capelliLui);
+}
+
+function disegnaPanchina() {
+  for (const x of [-.74, .67]) asse(x, 0, x + .07, .76, COL.legnoScuro);
+  asse(-.82, .41, .82, .48, COL.legnoScuro);
+  // schienale: due assi in pixel interi, così la fessura si vede anche da lontano
+  const { s } = penna, alta = Math.max(1, Math.round(.09 * s)), vuoto = Math.max(1, Math.round(.05 * s));
+  for (const n of [0, 1]) for (let y = 0; y < alta; y++) for (let x = Math.round(-.82 * s); x < Math.round(.82 * s); x++)
+    pixel(penna.x + x, penna.y - Math.round(.76 * s) + n * (alta + vuoto) + y, COL.legno);
+}
+
+function figure() {
+  const zp = ZA + d;
+  conLuce(0, zp, disegnaLui);
+  if (lei.z > d) { conLuce(lei.x, ZA + d, disegnaLei); conLuce(0, zp, disegnaPanchina, false); }
+  else { conLuce(0, zp, disegnaPanchina, false); conLuce(lei.x, ZA + lei.z, disegnaLei); }
+}
+
+/* ───────── parole ───────── */
+
+// Ogni lettera: 9 righe da 5 bit in base 32
+const LETTERE = {
+  a: '00c2eie00', b: 'ggsiiis00', c: '00eggge00', d: '22eiiie00', e: '00ciuge00', f: '68s888800', g: '00eiiie2s', h: 'ggsiiii00',
+  i: 'g0ggggg00', l: 'gggggg800', m: '00qllll00', n: '00siiii00', o: '00ciiic00', p: '00siiisgg', q: '00eiiie22', r: '00koggg00',
+  s: '00egc2s00', t: '88s888400', u: '00iiiie00', v: '00kkkk800', z: '00u48gu00', 'à': '84c2eie00', 'è': '84ciuge00', 'é': '48ciuge00',
+  'ì': 'g08888800', 'ò': '84ciiic00', 'ù': '84iiiie00', "'": 'gg0000000', ',': '000000gg0', '.': '000000g00', '?': 'ci2440400', ' ': '000000000',
+};
+const righe = c => [...LETTERE[c]].map(n => parseInt(n, 32));
+const larga = c => c === ' ' ? 3 : 5 - Math.min(...righe(c).filter(Boolean).map(n => Math.log2(n & -n)));
+
+function scrivi(testo, x, y, quante = 99) {
+  penna = {};
+  testo.split('\n').forEach((riga, r, tutte) => {
+    const lungo = [...riga].reduce((n, c) => n + larga(c) + 1, -1), punti = [];
+    let px = Math.round(lim(x - lungo / 2, 4, Math.max(4, W - lungo - 4)));
+    for (const c of riga) {
+      if (quante-- <= 0) break;
+      righe(c).forEach((n, i) => { for (let b = 0; b < 5; b++) if (n & 16 >> b) punti.push([px + b, Math.round(y) + i + (r - tutte.length + 1) * 11]); });
+      px += larga(c) + 1;
+    }
+    for (const [a, b] of punti) for (let i = 0; i < 9; i++) pixel(a + i % 3 - 1, b + (i / 3 | 0) - 1, COL.buio);
+    for (const [a, b] of punti) pixel(a, b, COL.chiaro);
+  });
+}
+
+let frase = { testo: '', nata: -99 };
+function dice(testo) { frase = { testo, nata: t }; voce.textContent = testo; }
+
+/* ───────── scena: attesa ───────── */
+
+const attesa = {
+  scivola: 0,
+  avvisa() { if (t - frase.nata > 14) dice('piano che scivoli'); },
+
+  entra() { d = 6.5; arrivo = -1; fuochi = []; Object.assign(lei, { x: 0, z: 0, siede: 0, testa: 0 }); },
+
+  passo(dt) {
+    if (v > 2.2) { // corre: la panchina se ne va un po' più in là e ci resta
+      this.scivola = 0;
+      d += (9.5 + .3 * Math.sin(t) - d) * dt * .9;
+      this.avvisa();
+    } else if (this.scivola > 0) {
+      this.scivola -= dt;
+      d += (8 - d) * dt * 2.6;
+    } else if (v > .2) { // cammina: si avvicina davvero, poi gli scappa
+      d = Math.max(5, d - v * .55 * dt);
+      if (d === 5) { this.scivola = 1.3; this.avvisa(); }
+    } else d += (6.5 - d) * dt * .35;
+    lei.muove = lim(v / 1.2);
+    luna = Math.min(1, luna + dt * .3);
+  },
+};
+
+/* ───────── scena: capodanno ───────── */
+
+const capodanno = {
+  entra() {
+    if (t < 1) { d = 15; luna = 0; for (const eta of [1.4, .5, -.4]) lancia(eta); }
+    prossimo = 0;
+  },
+
+  passo(dt) {
+    luna = Math.max(0, luna - dt * .25);
+    if (arrivo < 0) {
+      d -= v * .5 * dt; // metà del passo: se corre non arriva in due secondi
+      lei.muove = lim(v / 1.2);
+      if (d <= 1.1) arrivo = 0;
+      return;
+    }
+    // arrivata: gira intorno alla panchina, si siede, appoggia la testa
+    const prima = arrivo, tra = (a, b) => liscio((arrivo - a) / (b - a));
+    arrivo += dt;
+    d = 1.1 * (1 - tra(0, 1.6));
+    strada += 1.1 * (liscio(arrivo / 1.6) - liscio(prima / 1.6));
+    lei.x = arrivo < 1.9 ? 1.1 * tra(0, 1.1) : lerp(1.1, .06, tra(1.9, 3));
+    lei.z = .35 * tra(1, 1.9);
+    lei.siede = tra(3, 3.9);
+    lei.testa = tra(4.6, 6.4);
+    lei.muove = 1 - tra(2.7, 3.1);
+    fase += dt * 7 * lei.muove;
+    if (prima < 7.5 && arrivo >= 7.5) dice('buon anno');
+    if (prima < 12 && arrivo >= 12) dice('ti amo');
+  },
+};
+
+/* ───────── comando unico: tenere premuto ───────── */
+
+const dita = new Set();
+let tenuto = 0, fermo = 0, mosso = false, veglia;
+
+async function tieniSveglio() { // se il telefono lo permette, lo schermo non si spegne
+  try { if (!veglia || veglia.released) veglia = await navigator.wakeLock?.request('screen'); } catch {}
+}
+addEventListener('pointerdown', e => { dita.add(e.pointerId); tieniSveglio(); });
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => dita.delete(e.pointerId));
+addEventListener('blur', () => dita.clear());
+document.addEventListener('visibilitychange', () => { dita.clear(); if (!document.hidden) tieniSveglio(); });
+for (const ev of ['touchstart', 'touchmove', 'contextmenu', 'selectstart', 'gesturestart', 'dblclick'])
+  document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+const TASTI = [' ', 'ArrowUp'];
+addEventListener('keydown', e => { if (TASTI.includes(e.key)) { e.preventDefault(); dita.add(e.key); } });
+addEventListener('keyup', e => dita.delete(e.key));
+
+/* ───────── giro ───────── */
+
+let scena;
+
+function avanza(dt) {
+  t += dt;
+  const ora = Date.now() >= mezzanotte ? capodanno : attesa;
+  if (ora !== scena) { scena = ora; scena.entra(); }
+
+  const premuto = dita.size > 0 && arrivo < 0;
+  tenuto = premuto ? tenuto + dt : 0;
+  fermo = premuto ? 0 : fermo + dt;
+  mosso ||= premuto;
+  const meta = !premuto ? 0 : tenuto > 3 && !(scena === capodanno && d < 3) ? 3.6 : 1.4; // vicino alla panchina rallenta
+  v += (meta - v) * (1 - Math.exp(-dt * (meta ? 3 : 6)));
+  strada += v * dt;
+  fase += dt * (v > .1 ? 3 + v * 2.4 : 0);
+
+  scena.passo(dt);
+  const meta2 = scena === capodanno ? liscio(1 - d / 6.5) : 0;
+  vicino += (meta2 - vicino) * (1 - Math.exp(-dt * 1.6));
+}
+
+function disegna(dt) {
+  inquadra();
+  cielo();
+  if (scena === capodanno) fuochiArtificiali(dt); else bagliore = [0, 0, 0];
+  colline();
+  acqua();
+  lanterne(); // prima del pontile, che copre i riflessi
+  pontile();
+  nuclei.push(lanterna(LAMPADA.x, LAMPADA.y, ZA + d, 1, false));
+  ombra(0, ZA + d, .8);
+  ombra(lei.x, ZA + lei.z, .3);
+  stampa();
+  for (const [x, y, r] of nuclei) { penna = { x, y, s: 1 }; forma(0, 0, r, 0, 0, r, COL.nucleo); }
+  figure();
+
+  const s = scala(ZA + d);
+  if (t - frase.nata < 3.6) scrivi(frase.testo, cx + LUI * s, hor + (h - 1.5) * s - 12, (t - frase.nata) * 24);
+  if (arrivo < 0 && (mosso ? fermo > 9 : t > 1)) scrivi('tieni premuto', cx, H * .93);
+  ctx.putImageData(foto, 0, 0);
+}
+
+let ultimo = 0;
+function giro(ms) {
+  requestAnimationFrame(giro);
+  if (ms - ultimo < 30) return; // 30 al secondo: basta e non scalda il telefono
+  const dt = Math.min(.1, (ms - ultimo) / 1000);
+  ultimo = ms;
+  avanza(dt);
+  disegna(dt);
+}
+requestAnimationFrame(giro);
+</script>
+</body>
+</html>
